@@ -1,5 +1,6 @@
-from langchain_core.messages import HumanMessage
+from langchain_core.messages import HumanMessage, AIMessage
 from langchain_core.runnables import RunnableConfig
+from app.services.memory_service import memory_service
 from langchain_openai import ChatOpenAI
 from langchain_ollama import ChatOllama
 from langgraph.prebuilt import create_react_agent
@@ -79,8 +80,10 @@ class AgentService:
 
     async def chat(self, message: str, thread_id: str = "default"):
 
-      
         video_keywords = ["video", "frame", "clip", "scene", "timestamp"]
+        
+        # Retrieve clean conversation history for this thread
+        history = memory_service.get_history(thread_id)
 
         if any(word in message.lower() for word in video_keywords):
             logging.info("Sending to VLM...")
@@ -88,10 +91,9 @@ class AgentService:
 
             # Build proper multimodal message for Ollama
             image_data_list = []
-            for path, meta in zip(retrieved_docs['uris'][0], retrieved_docs['metadatas'][0]):
-                image_data_list.append({'path': path, 'timestamp': meta['timestamp']})
-
-            
+            if retrieved_docs and 'uris' in retrieved_docs and len(retrieved_docs['uris']) > 0:
+                for path, meta in zip(retrieved_docs['uris'][0], retrieved_docs['metadatas'][0]):
+                    image_data_list.append({'path': path, 'timestamp': meta['timestamp']})
 
             content = [{"type": "text", "text": f"Question: {message}\nAnswer based ONLY on the video frames below."}]
             
@@ -108,15 +110,33 @@ class AgentService:
                     "image_url": {"url": f"data:image/jpeg;base64,{b64}"}
                 })
 
-            response = self.vlm_model.invoke([HumanMessage(content=content)])
+            # Create multimodal human message for current turn
+            current_message = HumanMessage(content=content)
+            
+            # Send history (text-only) + current multimodal message to VLM
+            response = self.vlm_model.invoke(history + [current_message])
+            
+            # Save sanitized text-only messages to short-term persistent memory
+            memory_service.add_message(thread_id, HumanMessage(content=message))
+            memory_service.add_message(thread_id, AIMessage(content=response.content))
+            
             return response.content
+            
         config = {"configurable": {"thread_id": thread_id}}
+        
+        # Send history (text-only) + current user message to ReAct agent
         result = await self.agent_executor.ainvoke(
-            {"messages": [HumanMessage(content=message)]},
+            {"messages": history + [HumanMessage(content=message)]},
             config=config
         )
 
-        return result["messages"][-1].content
+        reply = result["messages"][-1].content
+        
+        # Save user query and final agent response to short-term persistent memory
+        memory_service.add_message(thread_id, HumanMessage(content=message))
+        memory_service.add_message(thread_id, AIMessage(content=reply))
+
+        return reply
 
 
 # Global instance
