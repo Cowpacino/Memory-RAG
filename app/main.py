@@ -1,11 +1,11 @@
 from typing import List
 import tempfile
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile,BackgroundTasks
+from fastapi import FastAPI, File, HTTPException, UploadFile
 import aiofiles
 
 from app.core.config import settings
-from app.core.vector_store import vector_store_manager
+from app.core.vector_store import vector_store_manager, video_store_manager
 from app.models.schemas import (
     ChatRequest,
     ChatResponse,
@@ -15,7 +15,8 @@ from app.models.schemas import (
 from app.services.agent_service import agent_service
 from app.services.pdf_service import pdf_service
 from app.services.search_service import search_service
-from app.services.cleanup_temp import process_video_heavy_lifting,cleanup_temporary_file
+from app.services.cleanup_temp import cleanup_temporary_file
+from app.services.frame_extraction import extract_frames_with_metadata
 
 
 
@@ -94,14 +95,13 @@ async def index_url(request: IndexUrlRequest):
     except Exception as e:
         raise HTTPException(status_code=500, detail=str(e))
 
-@app.post("/index/video")
+@app.post("/index/video", response_model=IndexResponse)
 async def upload_video(
-    background_tasks: BackgroundTasks, 
     file: UploadFile = File(...)
 ):
     # 1. Validate the file type
     if not file.content_type.startswith("video/"):
-        return {"error": "Invalid file type. Please upload a video."}
+        raise HTTPException(status_code=400, detail="Invalid file type. Please upload a video.")
 
     tmp_file = tempfile.NamedTemporaryFile(delete=False, suffix=f"_{file.filename}")
     tmp_file_path = tmp_file.name
@@ -114,21 +114,22 @@ async def upload_video(
             while content := await file.read(1024 * 1024):  
                 await out_file.write(content)
 
-        # 3. Schedule the heavy processing as a background task
-        # Do NOT await the heavy processing here, or the request will time out
-        background_tasks.add_task(process_video_heavy_lifting, tmp_file_path)
-        
-        # 4. Schedule cleanup to happen AFTER processing is done
-        background_tasks.add_task(cleanup_temporary_file, tmp_file_path)
+        # 3. Extract frames with metadata (in the foreground)
+        extracted_metadata = extract_frames_with_metadata(tmp_file_path)
 
-        return {
-            "filename": file.filename,
-            "status": "Video uploaded successfully and is now processing in the background."
-        }
+        # 4. Index in vector store
+        video_store_manager.add_documents(documents=None, extracted_metadata=extracted_metadata, is_video_processing=True)
+
+        return IndexResponse(
+            status="success",
+            message=f"Successfully indexed video {file.filename}",
+            summary={file.filename: f"Indexed {len(extracted_metadata)} frames."}
+        )
 
     except Exception as e:
-        background_tasks.add_task(cleanup_temporary_file, tmp_file_path)
-        return HTTPException(status_code=500, detail=str(e))
+        raise HTTPException(status_code=500, detail=str(e))
+    finally:
+        cleanup_temporary_file(tmp_file_path)
 
 if __name__ == "__main__":
     uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
