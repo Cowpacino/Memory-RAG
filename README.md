@@ -9,6 +9,8 @@ A modular, multi-modal Retrieval-Augmented Generation (RAG) system built with **
 - **PDF Ingestion** — Upload multiple PDFs; content is extracted as Markdown (preserving structure) and indexed in ChromaDB.
 - **Webpage Indexing** — Fetch and index any public URL into the vector store for later retrieval.
 - **Video Understanding** — Upload videos; frames are extracted and embedded using OpenCLIP for visual similarity search.
+- **Persistent Short-Term Memory** — Thread-based conversation history persisted in a lightweight, local SQLite database (`chat_history.db`) for multi-turn capability.
+- **Visual Context Optimization** — Heavy base64 visual frame image data is processed in real-time but fully stripped from conversation history stored on disk. Only clean text transcripts are saved, keeping the database extremely light and preventing context explosion.
 - **ReAct Agent** — A LangGraph-powered agent that intelligently chooses between:
   - Local vector store retrieval (PDFs & web pages)
   - Live internet search (DuckDuckGo)
@@ -36,6 +38,7 @@ DYNAMIC-RAG/
 │   │   ├── agent_service.py
 │   │   ├── cleanup_temp.py
 │   │   ├── frame_extraction.py
+│   │   ├── memory_service.py
 │   │   ├── pdf_service.py
 │   │   └── search_service.py
 │   ├── tools/
@@ -51,6 +54,7 @@ DYNAMIC-RAG/
 ├── .env
 ├── .gitignore
 ├── .python-version
+├── chat_history.db
 ├── document.pdf
 ├── pyproject.toml
 ├── README.md
@@ -197,6 +201,15 @@ AgentService.chat()
 **PDF pipeline:** `pymupdf4llm` → Markdown → `MarkdownHeaderTextSplitter` → `RecursiveCharacterTextSplitter` → OpenAI embeddings → ChromaDB
 
 **Video pipeline:** `OpenCV` frame extraction (0.5 fps default) → OpenCLIP visual embeddings → ChromaDB (`pure_visual_frames` collection)
+
+### 💾 Short-Term Memory & Visual Optimization
+
+To enable conversational continuity (e.g., asking follow-up questions like *"what color was that car?"*), the agent retains conversational memory. However, video analysis requires passing raw image frame bytes (base64 data) to the Vision LLM, which causes extreme memory and token context inflation if persisted inside the history.
+
+To address this, our short-term memory system incorporates:
+1. **SQLite3 Persistence**: Stores thread-separated conversational turns in a lightweight local SQLite database (`chat_history.db`). Memory persists across server restarts.
+2. **Sliding Window Context**: Retrieves only the latest $K$ messages (default: 10 messages, equivalent to 5 turns) for any active conversation thread to avoid token context inflation.
+3. **Visual Frame Stripping (Image Sanitization)**: Raw base64 frame images are only sent to the VLM during the *current* query turn. Before persisting the user's turn in SQLite, the heavy image data is stripped out, saving only clean text transcripts for user and assistant turns. This keeps database and token sizes extremely lightweight.
 
 ---
 
