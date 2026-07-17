@@ -1,7 +1,7 @@
 from typing import List,Optional
 from langchain_chroma import Chroma
 from langchain_core.documents import Document
-from langchain_openai import OpenAIEmbeddings
+from langchain_ollama import OllamaEmbeddings
 import chromadb
 from chromadb.utils.embedding_functions import OpenCLIPEmbeddingFunction
 from chromadb.utils.data_loaders import ImageLoader
@@ -25,8 +25,13 @@ class VectorStoreManager:
 
     def __init__(self,is_api=True,is_video_processing=False):
         if is_api and not is_video_processing:
-        # Initialize embeddings with the API key from settings
-            self.embeddings = OpenAIEmbeddings(api_key=settings.OPENAI_API_KEY)
+            logger.info(f"Initializing local Ollama text embeddings: {settings.EMBEDDING_MODEL_NAME}")
+            self.embeddings = OllamaEmbeddings(
+                model=settings.EMBEDDING_MODEL_NAME,
+                base_url=settings.OLLAMA_BASE_URL,
+                client_kwargs={"timeout": settings.REQUEST_TIMEOUT_SECONDS},
+                async_client_kwargs={"timeout": settings.REQUEST_TIMEOUT_SECONDS},
+            )
             # Initialize ChromaDB instance
             self.vector_store = Chroma(
                 collection_name=settings.COLLECTION_NAME,
@@ -115,7 +120,7 @@ class VectorStoreManager:
             search_kwargs = {"k": 2}
         return self.vector_store.as_retriever(search_kwargs=search_kwargs)
 
-# Singleton for text/PDF RAG (OpenAI text embeddings)
+# Singleton for text/PDF/Web RAG (local Ollama text embeddings)
 vector_store_manager = VectorStoreManager()
 
 # Singleton for video RAG (OpenCLIP visual embeddings)

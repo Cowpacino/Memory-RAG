@@ -1,7 +1,10 @@
 from typing import List
+import asyncio
 import tempfile
 import uvicorn
-from fastapi import FastAPI, File, HTTPException, UploadFile,BackgroundTasks
+from fastapi import FastAPI, File, HTTPException, Request, UploadFile,BackgroundTasks
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 import aiofiles
 
 from app.core.config import settings
@@ -25,6 +28,30 @@ app = FastAPI(
     description="A modular RAG system allowing multiple PDF uploads and automated web parsing/search.",
     version="1.0.0",
 )
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=settings.FRONTEND_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
+
+
+@app.middleware("http")
+async def request_timeout_middleware(request: Request, call_next):
+    try:
+        return await asyncio.wait_for(
+            call_next(request),
+            timeout=settings.REQUEST_TIMEOUT_SECONDS,
+        )
+    except asyncio.TimeoutError:
+        return JSONResponse(
+            status_code=504,
+            content={
+                "detail": f"Request timed out after {int(settings.REQUEST_TIMEOUT_SECONDS)} seconds"
+            },
+        )
 
 
 @app.get("/")
@@ -131,4 +158,11 @@ async def upload_video(
         return HTTPException(status_code=500, detail=str(e))
 
 if __name__ == "__main__":
-    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=8000,
+        reload=True,
+        timeout_keep_alive=int(settings.REQUEST_TIMEOUT_SECONDS),
+        timeout_graceful_shutdown=int(settings.REQUEST_TIMEOUT_SECONDS),
+    )

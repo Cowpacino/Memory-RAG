@@ -1,9 +1,6 @@
 from langchain_core.messages import HumanMessage
-from langchain_core.runnables import RunnableConfig
-from langchain_openai import ChatOpenAI
 from langchain_ollama import ChatOllama
 from langgraph.prebuilt import create_react_agent
-from pydantic import SecretStr
 import logging
 from app.core.config import settings
 import base64
@@ -21,26 +18,23 @@ class AgentService:
     """
 
     def __init__(self):
-        # Initialize the LLM
-        # self.text_model = ChatOpenAI(
-        #     model=settings.MODEL_NAME,
-        #     api_key=SecretStr(settings.OPENAI_API_KEY)
-        #     if settings.OPENAI_API_KEY
-        #     else None,
-        #     temperature=0,
-        # )
-
         self.text_model = ChatOllama(
-            model="qwen2.5:3b",
-            temperature=0
+            model=settings.MODEL_NAME,
+            base_url=settings.OLLAMA_BASE_URL,
+            client_kwargs={"timeout": settings.REQUEST_TIMEOUT_SECONDS},
+            async_client_kwargs={"timeout": settings.REQUEST_TIMEOUT_SECONDS},
+            temperature=0,
         )
         self.vlm_model = ChatOllama(
-            model="qwen3-vl:2b",
-            temperature=0
+            model=settings.VISION_MODEL_NAME,
+            base_url=settings.OLLAMA_BASE_URL,
+            client_kwargs={"timeout": settings.REQUEST_TIMEOUT_SECONDS},
+            async_client_kwargs={"timeout": settings.REQUEST_TIMEOUT_SECONDS},
+            temperature=0,
         )
 
         # Define the tools available to the agent
-        self.tools = [retrieve_from_vector_store, search_the_internet, browse_webpage,retrieve_video_content_from_vector_store]
+        self.tools = [retrieve_from_vector_store, search_the_internet, browse_webpage, retrieve_video_content_from_vector_store]
 
         # System prompt to guide the agent's behavior
         self.system_prompt = (
@@ -61,22 +55,6 @@ class AgentService:
             prompt=self.system_prompt,
         )
     
-    # async def chat(self, message: str, thread_id: str = "default"):
-    #     """
-    #     Sends a message to the agent and returns the response.
-    #     """
-    #     config: RunnableConfig = {"configurable": {"thread_id": thread_id},"run_name":"Check tools"}
-    #     input_state = {"messages": [HumanMessage(content=message)]}
-
-    #     try:
-    #         # Execute the agent and get the state
-    #         result = await self.agent_executor.ainvoke(input_state, config=config)
-
-    #         # The last message in the state will be the AI's response
-    #         return result["messages"][-1].content
-    #     except Exception as e:
-    #         return f"Agent encountered an error: {str(e)}"
-
     async def chat(self, message: str, thread_id: str = "default"):
 
       
