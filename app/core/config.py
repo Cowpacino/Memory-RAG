@@ -17,7 +17,7 @@ class Settings:
         ).split(",")
         if origin.strip()
     ]
-    REQUEST_TIMEOUT_SECONDS: float = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "300"))
+    REQUEST_TIMEOUT_SECONDS: float = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "600"))
     CHROMA_DB_DIR: str = os.getenv("CHROMA_DB_DIR", "./chroma_db")
     COLLECTION_NAME: str = os.getenv("COLLECTION_NAME", "modular_rag_local")
     MODEL_NAME: str = os.getenv("MODEL_NAME", "gemma4")

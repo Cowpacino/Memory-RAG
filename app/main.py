@@ -181,7 +181,7 @@ if __name__ == "__main__":
         "app.main:app",
         host="0.0.0.0",
         port=8000,
-        reload=True,
+        reload=False,
         timeout_keep_alive=int(settings.REQUEST_TIMEOUT_SECONDS),
         timeout_graceful_shutdown=int(settings.REQUEST_TIMEOUT_SECONDS),
     )
