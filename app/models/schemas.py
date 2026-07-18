@@ -40,3 +40,6 @@ class IndexResponse(BaseModel):
     summary: Optional[Dict[str, str]] = Field(
         None, description="Summary of chunks indexed per file/source."
     )
+    job_id: Optional[str] = Field(
+        None, description="Background indexing job ID for long-running operations."
+    )

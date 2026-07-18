@@ -70,7 +70,9 @@ async def chat(request: ChatRequest):
 
 
 @app.post("/index/pdfs", response_model=IndexResponse)
-async def upload_pdfs(files: List[UploadFile] = File(...)):
+async def upload_pdfs(
+    background_tasks: BackgroundTasks, files: List[UploadFile] = File(...)
+):
     """
     Endpoint to upload and index multiple PDF files.
     The content is parsed as Markdown and stored in the vector database.
@@ -90,11 +92,28 @@ async def upload_pdfs(files: List[UploadFile] = File(...)):
             status_code=400, detail="No valid PDF files found in upload"
         )
 
-    summary = await pdf_service.upload_and_index_pdfs(files_to_process)
+    job_id = pdf_service.create_index_job(files_to_process)
+    background_tasks.add_task(pdf_service.run_index_job, job_id, files_to_process)
+
     return IndexResponse(
-        status="success",
-        message=f"Processed {len(files_to_process)} files.",
-        summary=summary,
+        status="indexing",
+        message=f"Accepted {len(files_to_process)} PDF file(s) for background indexing.",
+        summary=pdf_service.get_index_job(job_id)["summary"],
+        job_id=job_id,
+    )
+
+
+@app.get("/index/pdfs/{job_id}", response_model=IndexResponse)
+async def get_pdf_index_job(job_id: str):
+    job = pdf_service.get_index_job(job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="PDF indexing job not found")
+
+    return IndexResponse(
+        status=job["status"],
+        message=job["message"],
+        summary=job["summary"],
+        job_id=job_id,
     )
 
 

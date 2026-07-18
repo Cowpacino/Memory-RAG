@@ -1,6 +1,8 @@
 import os
+import asyncio
 import tempfile
 from typing import List
+from uuid import uuid4
 
 import pymupdf4llm
 from langchain_text_splitters import (
@@ -30,8 +32,10 @@ class PDFService:
             chunk_overlap=50,
             separators=["\n\n", "\n", ".", " ", ""],
         )
+        self.index_jobs = {}
+        self._index_lock = asyncio.Lock()
 
-    async def process_pdf_content(self, content: bytes, filename: str) -> int:
+    def _process_pdf_content_sync(self, content: bytes, filename: str) -> int:
         """
         Processes PDF content:
         1. Saves bytes to a temporary file.
@@ -85,6 +89,69 @@ class PDFService:
             # Ensure the temporary file is deleted
             if os.path.exists(tmp_path):
                 os.remove(tmp_path)
+
+    async def process_pdf_content(self, content: bytes, filename: str) -> int:
+        return await asyncio.to_thread(
+            self._process_pdf_content_sync, content, filename
+        )
+
+    def create_index_job(self, files_to_process: List[dict]) -> str:
+        job_id = str(uuid4())
+        self.index_jobs[job_id] = {
+            "status": "indexing",
+            "message": f"Indexing {len(files_to_process)} PDF file(s).",
+            "summary": {
+                item["filename"]: "Queued for background indexing."
+                for item in files_to_process
+            },
+        }
+        return job_id
+
+    def get_index_job(self, job_id: str) -> dict | None:
+        return self.index_jobs.get(job_id)
+
+    async def run_index_job(self, job_id: str, files_to_process: List[dict]) -> None:
+        job = self.index_jobs.get(job_id)
+        if not job:
+            return
+
+        async with self._index_lock:
+            try:
+                job["status"] = "indexing"
+                job["message"] = f"Indexing {len(files_to_process)} PDF file(s)."
+                summary = await self.upload_and_index_pdfs(files_to_process)
+
+                failed_count = sum(
+                    1 for message in summary.values() if message.startswith("Error")
+                )
+                if failed_count == len(summary):
+                    status = "error"
+                    message = "PDF indexing failed."
+                elif failed_count:
+                    status = "partial_success"
+                    message = "Some PDFs were indexed, but at least one failed."
+                else:
+                    status = "success"
+                    message = "PDF indexing completed."
+
+                job.update(
+                    {
+                        "status": status,
+                        "message": message,
+                        "summary": summary,
+                    }
+                )
+            except Exception as e:
+                job.update(
+                    {
+                        "status": "error",
+                        "message": f"PDF indexing failed: {str(e)}",
+                        "summary": {
+                            item["filename"]: f"Error processing file: {str(e)}"
+                            for item in files_to_process
+                        },
+                    }
+                )
 
     async def upload_and_index_pdfs(self, files_to_process: List[dict]) -> dict:
         """
